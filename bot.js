@@ -54,7 +54,9 @@ const CAMPOS = {
   boasvindas: {
     canalId: 'id', mensagem: 'texto', embed: 'bool', cargoId: 'id', dm: 'bool', mensagemDm: 'texto',
     tituloCartao: 'titulo', subtituloCartao: 'curto', textoCartao: 'curto', rodapeCartao: 'curto',
-    corMoldura: 'cor', fotoUrl: 'texto', fotoDados: 'imagem',
+    corMoldura: 'cor', fotoUrl: 'texto', fotoDados: 'imagem', removerFoto: 'bool',
+    corBordas: 'cor', corEfeitos: 'cor', corIcones: 'cor', corTitulo: 'cor', corMembro: 'cor', corMensagem: 'cor', corData: 'cor', corFundo: 'cor',
+    efeitos: 'bool', textoMembro: 'curto', dataTexto: 'curto',
     canalAnuncioId: 'id', textoAnuncio: 'texto',
   },
   avisos: { canalId: 'id' },
@@ -190,102 +192,375 @@ function caminhoArredondado(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-async function gerarCartaoBoasVindas(member, c) {
-  const { createCanvas, loadImage } = require('@napi-rs/canvas');
-  const W = 1024, H = 1536;
-  const corMoldura = c.corMoldura || '#5b4bff';
-  const canvas = createCanvas(W, H);
-  const ctx = canvas.getContext('2d');
-  ctx.textAlign = 'center';
+// ---------- cartão de boas-vindas (estilo neon) ----------
+// Cores e textos padrão. Manter igual ao BV_PADRAO do bot-painel.html.
+const BV_PADRAO = {
+  corBordas: '#8b3dff', corEfeitos: '#b57bff', corIcones: '#9b6bff', corTitulo: '#a98bff',
+  corMembro: '#c26bff', corMensagem: '#cdb4ff', corData: '#d9b8ff', corFundo: '#000000',
+  tituloCartao: 'SEJA BEM-VINDO', textoMembro: '@MEMBRO',
+  textoCartao: 'A NOSSA LINHAGEM NVB AGRADECE MUITO TER ENTRADO.',
+};
+const BV_CORES = ['corBordas', 'corEfeitos', 'corIcones', 'corTitulo', 'corMembro', 'corMensagem', 'corData', 'corFundo'];
+const BV_FONTE_TITULO = '"Cinzel", "Trajan Pro", "DejaVu Serif", "Liberation Serif", "Times New Roman", serif';
+const BV_FONTE_TEXTO = '"Segoe UI", "DejaVu Sans", "Liberation Sans", Arial, sans-serif';
 
-  const fundo = ctx.createLinearGradient(0, 0, 0, H);
-  fundo.addColorStop(0, '#070a1a');
-  fundo.addColorStop(1, '#1a0a2e');
-  ctx.fillStyle = fundo;
-  ctx.fillRect(0, 0, W, H);
+function bvCor(c, chave) {
+  const ok = v => /^#[0-9a-fA-F]{6}$/.test(v || '');
+  if (ok(c?.[chave])) return c[chave];
+  if (chave === 'corBordas' && ok(c?.corMoldura)) return c.corMoldura; // compatível com o campo antigo
+  return BV_PADRAO[chave];
+}
 
-  ctx.lineWidth = 16;
-  ctx.strokeStyle = corMoldura;
-  caminhoArredondado(ctx, 40, 40, W - 80, H - 80, 48);
+function clarear(hex, t) {
+  const n = parseInt(hex.slice(1), 16);
+  const m = v => Math.round(v + (255 - v) * t);
+  return `rgb(${m((n >> 16) & 255)},${m((n >> 8) & 255)},${m(n & 255)})`;
+}
+
+function caminhoChanfrado(ctx, x, y, w, h, c) {
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
+}
+
+// Traço neon: brilho colorido + núcleo mais claro.
+function traçoNeon(ctx, cor, largura, fx) {
+  ctx.save();
+  ctx.strokeStyle = cor;
+  ctx.lineWidth = largura;
+  if (fx) { ctx.shadowColor = cor; ctx.shadowBlur = largura * 5; }
   ctx.stroke();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = '#b46bff';
-  caminhoArredondado(ctx, 80, 80, W - 160, H - 160, 36);
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = clarear(cor, 0.6);
+  ctx.lineWidth = Math.max(1, largura / 3);
   ctx.stroke();
+  ctx.restore();
+}
 
-  // metade de cima: foto (se houver link)
-  const px0 = 80, py0 = 80, px1 = W - 80, py1 = 808;
-  const origemFoto = c.fotoArquivo || c.fotoUrl;
-  if (origemFoto) {
-    try {
-      const foto = await loadImage(origemFoto);
-      const aw = px1 - px0, ah = py1 - py0;
-      const escala = Math.max(aw / foto.width, ah / foto.height);
-      const fw = foto.width * escala, fh = foto.height * escala;
-      ctx.save();
-      caminhoArredondado(ctx, px0, py0, aw, ah, 24);
-      ctx.clip();
-      ctx.drawImage(foto, px0 + (aw - fw) / 2, py0 + (ah - fh) / 2, fw, fh);
-      ctx.restore();
-    } catch (e) {
-      console.error('Cartão: foto do link não carregou:', e.message);
+function estrela(ctx, x, y, r, cor, fx) {
+  ctx.save();
+  ctx.fillStyle = clarear(cor, 0.35);
+  if (fx) { ctx.shadowColor = cor; ctx.shadowBlur = r * 1.6; }
+  const k = r * 0.14;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x + k, y - k, x + r, y);
+  ctx.quadraticCurveTo(x + k, y + k, x, y + r);
+  ctx.quadraticCurveTo(x - k, y + k, x - r, y);
+  ctx.quadraticCurveTo(x - k, y - k, x, y - r);
+  ctx.fill();
+  ctx.restore();
+}
+
+function losango(ctx, x, y, w, h, cor, fx) {
+  ctx.save();
+  if (fx) { ctx.shadowColor = cor; ctx.shadowBlur = 22; }
+  const g = ctx.createLinearGradient(x, y - h, x, y + h);
+  g.addColorStop(0, clarear(cor, 0.5));
+  g.addColorStop(0.5, cor);
+  g.addColorStop(1, clarear(cor, 0.25));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x, y - h);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x, y + h);
+  ctx.lineTo(x - w, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = clarear(cor, 0.75);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y - h * 0.55);
+  ctx.lineTo(x + w * 0.4, y);
+  ctx.lineTo(x, y + h * 0.55);
+  ctx.lineTo(x - w * 0.4, y);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Raios de partículas nas laterais da área da imagem (só quando os efeitos estão ligados).
+function raiosDePontos(ctx, x0, y0, w, h, cor) {
+  let s = 20260101;
+  const rnd = () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  ctx.save();
+  for (const lado of [0, 1]) {
+    const g = ctx.createLinearGradient(lado ? x0 + w : x0, 0, lado ? x0 + w - 170 : x0 + 170, 0);
+    g.addColorStop(0, cor + '40');
+    g.addColorStop(1, cor + '00');
+    ctx.fillStyle = g;
+    ctx.fillRect(lado ? x0 + w - 170 : x0, y0, 170, h);
+  }
+  ctx.fillStyle = cor;
+  ctx.strokeStyle = cor;
+  for (const lado of [0, 1]) {
+    for (let i = 0; i < 18; i++) {
+      let x = lado ? x0 + w : x0;
+      let y = y0 + rnd() * h;
+      let ang = (lado ? Math.PI : 0) + (rnd() - 0.5) * 1.5;
+      const passos = 14 + Math.floor(rnd() * 24);
+      let ant = null;
+      for (let p = 0; p < passos; p++) {
+        ang += (rnd() - 0.5) * 0.8;
+        const d = 7 + rnd() * 10;
+        x += Math.cos(ang) * d;
+        y += Math.sin(ang) * d;
+        if (x < x0 || x > x0 + w || y < y0 || y > y0 + h) break;
+        const fade = 1 - p / passos;
+        for (let k = 0; k < 4; k++) {
+          ctx.globalAlpha = Math.min(1, 0.1 + 0.8 * fade * rnd());
+          ctx.beginPath();
+          ctx.arc(x + (rnd() - 0.5) * 16, y + (rnd() - 0.5) * 16, 0.7 + rnd() * 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (ant) {
+          ctx.globalAlpha = 0.18 * fade;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(ant[0], ant[1]);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+        ant = [x, y];
+      }
     }
   }
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = '#b46bff';
-  caminhoArredondado(ctx, px0, py0, px1 - px0, py1 - py0, 24);
-  ctx.stroke();
+  ctx.restore();
+}
 
-  // ícone do membro no meio, na linha entre a foto e o texto
-  const img = await loadImage(member.displayAvatarURL({ extension: 'png', size: 512 }));
-  const r = 150, cx = W / 2, cy = py1;
+function quebrarPorLargura(ctx, texto, maxLargura) {
+  const linhas = [];
+  let atual = '';
+  for (const palavra of String(texto).split(/\s+/).filter(Boolean)) {
+    const tentativa = atual ? `${atual} ${palavra}` : palavra;
+    if (atual && ctx.measureText(tentativa).width > maxLargura) {
+      linhas.push(atual);
+      atual = palavra;
+    } else {
+      atual = tentativa;
+    }
+  }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
+// Desenha uma linha de texto centralizada, reduzindo a fonte até caber na largura.
+function textoCentral(ctx, texto, cx, y, { fonte, tamanho, cor, maxLargura, peso = 'bold', brilho = false }) {
+  let t = tamanho;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  for (;;) {
+    ctx.font = `${peso} ${t}px ${fonte}`;
+    if (ctx.measureText(texto).width <= maxLargura || t <= 14) break;
+    t -= 2;
+  }
+  const largura = ctx.measureText(texto).width;
+  ctx.fillStyle = cor;
+  if (brilho) { ctx.shadowColor = cor; ctx.shadowBlur = 18; }
+  ctx.fillText(texto, cx, y);
+  ctx.restore();
+  return largura;
+}
+
+function dataEntradaTexto(data) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(data || new Date()).map(x => [x.type, x.value]));
+  return `${p.day}/${p.month}/${p.year} às ${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
+}
+
+function relogio(ctx, x, y, r, cor, fx) {
+  ctx.save();
+  ctx.strokeStyle = cor;
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  if (fx) { ctx.shadowColor = cor; ctx.shadowBlur = 10; }
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 0.55);
+  ctx.lineTo(x, y);
+  ctx.lineTo(x + r * 0.42, y + r * 0.3);
+  ctx.stroke();
+  ctx.restore();
+}
+
+async function gerarCartaoBoasVindas(member, c = {}) {
+  const { createCanvas, loadImage } = require('@napi-rs/canvas');
+  const W = 1024, H = 1536;
+  const fx = c.efeitos !== false;
+  const cor = Object.fromEntries(BV_CORES.map(k => [k, bvCor(c, k)]));
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = cor.corFundo;
+  ctx.fillRect(0, 0, W, H);
+
+  // painéis: imagem (em cima) e texto (embaixo)
+  const PX = 92, PW = W - 184;
+  const IMG = { y: 92, h: 790 };
+  const TXT = { y: 940, h: 465 };
+
+  // imagem do topo (foto escolhida ou efeito padrão)
+  ctx.save();
+  caminhoChanfrado(ctx, PX, IMG.y, PW, IMG.h, 48);
+  ctx.clip();
+  const origem = c.fotoBuffer || c.fotoArquivo || c.fotoUrl;
+  let temFoto = false;
+  if (origem) {
+    try {
+      const foto = await loadImage(origem);
+      const escala = Math.max(PW / foto.width, IMG.h / foto.height);
+      const fw = foto.width * escala, fh = foto.height * escala;
+      ctx.drawImage(foto, PX + (PW - fw) / 2, IMG.y + (IMG.h - fh) / 2, fw, fh);
+      temFoto = true;
+    } catch (e) {
+      console.error('Cartão: imagem não carregou:', e.message);
+    }
+  }
+  if (!temFoto && fx) raiosDePontos(ctx, PX, IMG.y, PW, IMG.h, cor.corEfeitos);
+  ctx.restore();
+
+  // molduras
+  caminhoChanfrado(ctx, 18, 18, W - 36, H - 36, 64);
+  traçoNeon(ctx, cor.corBordas, 3, fx);
+  caminhoChanfrado(ctx, 42, 42, W - 84, H - 84, 48);
+  traçoNeon(ctx, cor.corBordas, 6, fx);
+  for (const area of [IMG, TXT]) {
+    caminhoChanfrado(ctx, PX, area.y, PW, area.h, 48);
+    traçoNeon(ctx, cor.corBordas, 5, fx);
+    caminhoChanfrado(ctx, PX + 12, area.y + 12, PW - 24, area.h - 24, 38);
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    traçoNeon(ctx, cor.corBordas, 2, false);
+    ctx.restore();
+  }
+
+  // ornamentos (efeitos)
+  losango(ctx, W / 2, 42, 20, 38, cor.corEfeitos, fx);
+  losango(ctx, W / 2, 911, 20, 40, cor.corEfeitos, fx);
+  losango(ctx, W / 2, H - 42, 20, 38, cor.corEfeitos, fx);
+  for (const [x, y, r] of [[300, 46, 18], [724, 46, 18], [46, 365, 24], [978, 365, 24], [46, 720, 24], [978, 720, 24],
+    [82, 940, 22], [942, 940, 22], [46, 1100, 20], [978, 1100, 20]]) estrela(ctx, x, y, r, cor.corEfeitos, fx);
+  ctx.save();
+  ctx.strokeStyle = cor.corBordas;
+  ctx.globalAlpha = 0.8;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(PX + 40, 911); ctx.lineTo(W / 2 - 60, 911);
+  ctx.moveTo(W / 2 + 60, 911); ctx.lineTo(PX + PW - 40, 911);
+  ctx.stroke();
+  ctx.restore();
+
+  // ícone de perfil (avatar circular)
+  const ax = 262, ay = TXT.y + TXT.h / 2, r = 106;
+  if (fx) {
+    ctx.save();
+    ctx.strokeStyle = cor.corEfeitos;
+    for (const [dr, a] of [[22, 0.55], [34, 0.35], [46, 0.2]]) {
+      ctx.globalAlpha = a;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ax, ay, r + dr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  let imgAvatar = null;
+  try { imgAvatar = await loadImage(member.displayAvatarURL({ extension: 'png', size: 512 })); } catch (e) { console.error('Cartão: avatar:', e.message); }
   ctx.save();
   ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.arc(ax, ay, r - 6, 0, Math.PI * 2);
   ctx.closePath();
   ctx.clip();
-  ctx.drawImage(img, cx - r, cy - r, 2 * r, 2 * r);
+  if (imgAvatar) ctx.drawImage(imgAvatar, ax - r + 6, ay - r + 6, 2 * r - 12, 2 * r - 12);
+  else { ctx.fillStyle = cor.corIcones; ctx.fillRect(ax - r, ay - r, 2 * r, 2 * r); }
   ctx.restore();
   ctx.beginPath();
-  ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = '#b46bff';
+  ctx.arc(ax, ay, r, 0, Math.PI * 2);
+  traçoNeon(ctx, cor.corIcones, 7, fx);
+
+  // textos (lado direito)
+  const tx = 662, tw = 500;
+  const titulo = String(c.tituloCartao || BV_PADRAO.tituloCartao).toUpperCase().slice(0, 40);
+  ctx.save();
+  const linhaTopo = ctx.createLinearGradient(tx - tw / 2, 0, tx + tw / 2, 0);
+  linhaTopo.addColorStop(0, cor.corBordas + '00');
+  linhaTopo.addColorStop(0.5, cor.corBordas);
+  linhaTopo.addColorStop(1, cor.corBordas + '00');
+  ctx.fillStyle = linhaTopo;
+  ctx.fillRect(tx - tw / 2, TXT.y + 62, tw, 2);
+  ctx.restore();
+  textoCentral(ctx, titulo, tx, TXT.y + 150, { fonte: BV_FONTE_TITULO, tamanho: 84, cor: cor.corTitulo, maxLargura: tw, brilho: fx });
+
+  const nome = String(member.user?.username || 'membro').toUpperCase();
+  let textoMembro = String(c.textoMembro || BV_PADRAO.textoMembro).trim().toUpperCase();
+  textoMembro = /^@?MEMBRO$/.test(textoMembro) ? `@${nome}` : textoMembro.replaceAll('{MEMBRO}', nome);
+  textoCentral(ctx, textoMembro.slice(0, 40), tx, TXT.y + 222, { fonte: BV_FONTE_TITULO, tamanho: 54, cor: cor.corMembro, maxLargura: tw, brilho: fx });
+
+  // divisor com pequenos losangos nas pontas
+  const dy = TXT.y + 254;
+  ctx.save();
+  ctx.strokeStyle = cor.corBordas;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(tx - tw / 2 + 14, dy);
+  ctx.lineTo(tx + tw / 2 - 14, dy);
   ctx.stroke();
+  ctx.restore();
+  estrela(ctx, tx - tw / 2 + 6, dy, 11, cor.corEfeitos, fx);
+  estrela(ctx, tx + tw / 2 - 6, dy, 11, cor.corEfeitos, fx);
 
-  // textos na parte de baixo
-  const titulo = c.tituloCartao || 'BEM-VINDO(A)!';
-  let tamanho = 88;
-  ctx.font = `bold ${tamanho}px sans-serif`;
-  while (ctx.measureText(titulo).width > W - 260 && tamanho > 40) {
-    tamanho -= 2;
-    ctx.font = `bold ${tamanho}px sans-serif`;
+  // mensagem (até 3 linhas)
+  const mensagem = String(c.textoCartao || BV_PADRAO.textoCartao).toUpperCase().slice(0, 160);
+  let tam = 36, linhas = [];
+  for (; tam >= 22; tam -= 2) {
+    ctx.font = `bold ${tam}px ${BV_FONTE_TEXTO}`;
+    linhas = quebrarPorLargura(ctx, mensagem, tw);
+    if (linhas.length <= 3) break;
   }
-  ctx.fillStyle = '#f2eaff';
-  ctx.fillText(titulo, W / 2, 1082);
+  linhas = linhas.slice(0, 3);
+  let ly = TXT.y + 306;
+  for (const linha of linhas) {
+    textoCentral(ctx, linha, tx, ly, { fonte: BV_FONTE_TEXTO, tamanho: tam, cor: cor.corMensagem, maxLargura: tw });
+    ly += Math.round(tam * 1.22);
+  }
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 52px sans-serif';
-  ctx.fillText(member.user.username.slice(0, 40), W / 2, 1148);
-  ctx.fillStyle = '#9fb0ff';
-  ctx.font = '34px sans-serif';
-  
-  ctx.fillStyle = corMoldura;
-  ctx.fillRect(180, 1190, W - 360, 3);
+  // data e horário (juntos, com relógio)
+  const dataTexto = String(c.dataTexto || '').trim().slice(0, 40) || dataEntradaTexto(member.joinedAt);
+  ctx.font = `bold 36px ${BV_FONTE_TEXTO}`;
+  const larg = Math.min(ctx.measureText(dataTexto).width, tw - 60);
+  const inicio = tx - (larg + 62) / 2;
+  relogio(ctx, inicio + 22, TXT.y + 413, 22, cor.corIcones, fx);
+  textoCentral(ctx, dataTexto, inicio + 62 + larg / 2, TXT.y + 426, { fonte: BV_FONTE_TEXTO, tamanho: 36, cor: cor.corData, maxLargura: tw - 60 });
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 44px sans-serif';
-  ctx.fillText((c.subtituloCartao || 'QUE BOM TER VOCÊ AQUI!').toUpperCase(), W / 2, 1271);
-  ctx.fillStyle = '#d6d6ff';
-  ctx.font = '32px sans-serif';
-  ctx.fillText(c.textoCartao || 'Aproveite ao máximo nosso servidor!', W / 2, 1320);
-
-  const data = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-  ctx.fillStyle = '#b98cff';
-  ctx.font = '30px sans-serif';
-  ctx.fillText(data, W / 2, 1373);
-  ctx.fillStyle = '#8f7fd6';
-  ctx.font = '26px sans-serif';
-  ctx.fillText((c.rodapeCartao || 'BEM-VINDO À LINHAGEM').toUpperCase(), W / 2, 1416);
+  // assinatura fixa: TENCHIKHO (branco, pequeno, sempre no rodapé)
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `bold 22px ${BV_FONTE_TEXTO}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  if (typeof ctx.letterSpacing !== 'undefined') ctx.letterSpacing = '3px';
+  ctx.fillText('TENCHIKHO', W / 2, 1452);
+  ctx.restore();
+  estrela(ctx, W / 2 - 118, 1445, 9, cor.corEfeitos, fx);
+  estrela(ctx, W / 2 + 118, 1445, 9, cor.corEfeitos, fx);
 
   return canvas.encode('png');
 }
@@ -2673,6 +2948,31 @@ function validarCampos(chave, campos) {
   return { ok: true, valor };
 }
 
+// Pré-visualização do cartão de Boas-vindas: usa o mesmo gerador do envio real.
+app.post('/api/guilds/:id/boasvindas/preview', async (req, res) => {
+  const guild = autorizar(req, res);
+  if (!guild) return;
+  const sessao = sessaoAtual(req);
+  const v = validarCampos('boasvindas', req.body?.campos);
+  if (!v.ok) return res.status(400).json({ error: v.erro });
+  try {
+    const membro = await guild.members.fetch(sessao.user.id);
+    const salvo = configDaFuncao(guild.id, 'boasvindas').campos || {};
+    const c = { ...v.valor, fotoArquivo: salvo.fotoArquivo };
+    if (v.valor.removerFoto) delete c.fotoArquivo;
+    if (v.valor.fotoDados) {
+      const m = v.valor.fotoDados.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/);
+      c.fotoBuffer = Buffer.from(m[2], 'base64');
+      if (c.fotoBuffer.length > 2 * 1024 * 1024) return res.status(400).json({ error: 'A foto passa de 2 MB.' });
+    }
+    const png = await gerarCartaoBoasVindas(membro, c);
+    res.json({ imagem: 'data:image/png;base64,' + png.toString('base64') });
+  } catch (e) {
+    console.error('Pré-visualização de boas-vindas:', e.message);
+    res.status(500).json({ error: 'Não consegui gerar a pré-visualização: ' + e.message });
+  }
+});
+
 app.put('/api/guilds/:id/funcoes/:chave', async (req, res) => {
   const guild = autorizar(req, res);
   if (!guild) return;
@@ -2691,10 +2991,13 @@ app.put('/api/guilds/:id/funcoes/:chave', async (req, res) => {
       const arquivo = path.join(pasta, `${guild.id}-foto.${m[1] === 'png' ? 'png' : 'jpg'}`);
       fs.writeFileSync(arquivo, buf);
       v.valor.fotoArquivo = arquivo;
+    } else if (v.valor.removerFoto) {
+      if (anteriorC.fotoArquivo) fs.rmSync(anteriorC.fotoArquivo, { force: true });
     } else if (anteriorC.fotoArquivo) {
       v.valor.fotoArquivo = anteriorC.fotoArquivo;
     }
     delete v.valor.fotoDados;
+    delete v.valor.removerFoto;
   }
   const ativa = !!req.body?.ativa;
   const fn = FUNCOES.find(f => f.chave === chave);

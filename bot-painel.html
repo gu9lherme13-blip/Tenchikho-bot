@@ -178,6 +178,18 @@ button:disabled { opacity:.4 !important; }
   .servidor-select { width:100%; min-height:58px; padding:0 18px; border:1px solid #20c864; border-radius:16px; background:#171a18; color:#fff; font-size:18px; font-weight:600; outline:none; cursor:pointer; margin-top:12px; }
   .servidor-select:focus { box-shadow:0 0 0 3px rgba(32,200,100,.18); }
   .servidor-select option { background:#171a18; color:#fff; padding:12px; }
+
+  .bv-box { border:1px solid var(--verde-escuro, #3b2a7a); border-radius:18px; padding:14px; margin:14px 0; }
+  .bv-box h3 { margin:0 0 10px; }
+  .bv-previa { position:sticky; top:8px; z-index:3; background:#000; border:1px solid var(--verde-escuro, #3b2a7a); border-radius:14px; padding:8px; text-align:center; }
+  .bv-previa img { display:block; margin:0 auto; max-width:100%; max-height:42vh; width:auto; height:auto; border-radius:10px; background:#000; }
+  .bv-previa .nota { margin:6px 0 0; }
+  .bv-cor { display:grid; grid-template-columns:1fr 54px 104px auto; gap:8px; align-items:center; margin:6px 0; }
+  .bv-cor input[type=color] { height:44px; padding:3px; }
+  .bv-cor input[type=text] { padding:10px 8px; font-family:monospace; text-transform:lowercase; }
+  .bv-cor button, .bv-linha button { padding:10px 12px; border-radius:12px; border:1px solid var(--verde-escuro, #3b2a7a); background:transparent; color:#fff; font:inherit; cursor:pointer; }
+  .bv-linha { margin:8px 0; }
+  @media (max-width:520px) { .bv-cor { grid-template-columns:1fr 54px 96px; } .bv-cor button { grid-column:1 / -1; } }
 </style>
 </head>
 <body>
@@ -565,6 +577,107 @@ function lerCamposDe(root) {
   return campos;
 }
 
+// Cartão de Boas-vindas: padrões (manter igual ao BV_PADRAO do bot.js).
+const BV_PADRAO = {
+  corBordas: '#8b3dff', corEfeitos: '#b57bff', corIcones: '#9b6bff', corTitulo: '#a98bff',
+  corMembro: '#c26bff', corMensagem: '#cdb4ff', corData: '#d9b8ff', corFundo: '#000000',
+  tituloCartao: 'SEJA BEM-VINDO', textoMembro: '@MEMBRO',
+  textoCartao: 'A NOSSA LINHAGEM NVB AGRADECE MUITO TER ENTRADO.',
+};
+const BV_CORES_ROTULOS = [
+  ['corBordas', 'Bordas e molduras'], ['corEfeitos', 'Efeitos e iluminação'], ['corIcones', 'Ícones'],
+  ['corTitulo', 'Título de boas-vindas'], ['corMembro', 'Nome do membro'], ['corMensagem', 'Mensagem'],
+  ['corData', 'Data e horário'], ['corFundo', 'Fundo'],
+];
+let bvTimer = null, bvSeq = 0, bvFotoCache = '', bvRemoverFoto = false;
+
+function bvExtras(campos) {
+  if (bvRemoverFoto) campos.removerFoto = 'sim';
+  return campos;
+}
+
+function bvAtualizarPreview() {
+  clearTimeout(bvTimer);
+  bvTimer = setTimeout(async () => {
+    const img = $('bvPreview'), aviso = $('bvPreviewMsg');
+    if (funcaoEditando !== 'boasvindas' || !img || !servidorAtual) return;
+    const seq = ++bvSeq;
+    aviso.textContent = 'Atualizando…';
+    try {
+      const campos = bvExtras(lerCamposDe($('configCampos')));
+      if (bvFotoCache) campos.fotoDados = bvFotoCache;
+      const r = await api(`/api/guilds/${servidorAtual}/boasvindas/preview`, { method: 'POST', body: JSON.stringify({ campos }) });
+      if (seq !== bvSeq) return;
+      img.src = r.imagem;
+      aviso.textContent = 'Pré-visualização em tempo real (use Salvar para aplicar).';
+    } catch (err) {
+      if (seq === bvSeq) aviso.textContent = err.message;
+    }
+  }, 350);
+}
+
+function bvIniciar() {
+  bvFotoCache = '';
+  bvRemoverFoto = false;
+  bvAtualizarPreview();
+}
+
+function bvDefinirCor(chave, valor) {
+  const cor = $('configCampos').querySelector(`[data-campo="${chave}"]`);
+  const hex = $('configCampos').querySelector(`[data-bv-hex="${chave}"]`);
+  if (cor) cor.value = valor;
+  if (hex) hex.value = valor;
+}
+
+function bvAoMudar(e) {
+  if (funcaoEditando !== 'boasvindas') return;
+  const el = e.target;
+  if (el.dataset.bvHex) {
+    const v = el.value.trim();
+    const hex = v.startsWith('#') ? v : '#' + v;
+    if (/^#[0-9a-fA-F]{6}$/.test(hex)) bvDefinirCor(el.dataset.bvHex, hex.toLowerCase());
+    else return;
+  } else if (el.type === 'color' && el.dataset.campo) {
+    bvDefinirCor(el.dataset.campo, el.value);
+  } else if (el.id === 'fotoArquivo') {
+    bvRemoverFoto = false;
+    lerFotoSelecionada().then(d => { bvFotoCache = d; bvAtualizarPreview(); }).catch(err => msg($('configMsg'), err.message, true));
+    return;
+  }
+  bvAtualizarPreview();
+}
+
+function bvAoClicar(e) {
+  if (funcaoEditando !== 'boasvindas') return;
+  const raiz = $('configCampos');
+  const rest = e.target.closest('[data-bv-restaurar]');
+  if (rest) {
+    bvDefinirCor(rest.dataset.bvRestaurar, BV_PADRAO[rest.dataset.bvRestaurar]);
+    return bvAtualizarPreview();
+  }
+  const acao = e.target.closest('[data-bv-acao]')?.dataset.bvAcao;
+  if (acao === 'remover-foto') {
+    const arq = $('fotoArquivo');
+    if (arq) arq.value = '';
+    bvFotoCache = '';
+    bvRemoverFoto = true;
+    msg($('configMsg'), 'A imagem padrão será usada. Clique em Salvar para aplicar.');
+    bvAtualizarPreview();
+  }
+  if (acao === 'restaurar-tudo') {
+    BV_CORES_ROTULOS.forEach(([k]) => bvDefinirCor(k, BV_PADRAO[k]));
+    ['tituloCartao', 'textoMembro', 'textoCartao', 'dataTexto'].forEach(k => { const c = raiz.querySelector(`[data-campo="${k}"]`); if (c) c.value = ''; });
+    const ef = raiz.querySelector('[data-campo="efeitos"]');
+    if (ef) ef.value = 'sim';
+    const arq = $('fotoArquivo');
+    if (arq) arq.value = '';
+    bvFotoCache = '';
+    bvRemoverFoto = true;
+    msg($('configMsg'), 'Padrão restaurado. Clique em Salvar para aplicar.');
+    bvAtualizarPreview();
+  }
+}
+
 function camposHtml(f) {
   const simNao = v => `<option value="sim" ${v ? 'selected' : ''}>Sim</option><option value="nao" ${!v ? 'selected' : ''}>Não</option>`;
   const campos = [];
@@ -572,12 +685,26 @@ function camposHtml(f) {
     campos.push(`<label>Canal de boas-vindas</label><select data-campo="canalId">${opcoesCanais(f.campos.canalId)}</select>`);
     campos.push(`<label>Mensagem ({membro} vira a menção)</label><textarea data-campo="mensagem" maxlength="500">${esc(f.campos.mensagem || '')}</textarea>`);
     campos.push(`<label>Enviar como cartão (imagem)</label><select data-campo="embed">${simNao(f.campos.embed)}</select>`);
-    campos.push(`<label>Cor da moldura</label><input data-campo="corMoldura" type="color" value="${esc(f.campos.corMoldura || '#5b4bff')}" style="height:48px;padding:4px">`);
-    campos.push(`<label>Foto da metade de cima (escolha da galeria, PNG ou JPG até 2 MB)</label><input id="fotoArquivo" type="file" accept="image/png,image/jpeg" style="color:#fff">${f.campos.fotoArquivo ? '<p class="nota">Já existe uma foto salva. Escolha outra para trocar.</p>' : ''}`);
-    campos.push(`<label>Título do cartão</label><input data-campo="tituloCartao" type="text" maxlength="256" value="${esc(f.campos.tituloCartao || '')}" placeholder="👋 Bem-vindo(a)!">`);
-    campos.push(`<label>Texto abaixo do subtítulo</label><input data-campo="textoCartao" type="text" maxlength="120" value="${esc(f.campos.textoCartao || '')}" placeholder="Aproveite ao máximo nosso servidor!">`);
-    campos.push(`<label>Subtítulo do cartão</label><input data-campo="subtituloCartao" type="text" maxlength="80" value="${esc(f.campos.subtituloCartao || '')}" placeholder="Que bom ter você aqui!">`);
-    campos.push(`<label>Rodapé do cartão</label><input data-campo="rodapeCartao" type="text" maxlength="80" value="${esc(f.campos.rodapeCartao || '')}" placeholder="Bem-vindo à linhagem">`);
+    campos.push(`<div class="bv-box">
+      <h3>🎨 Personalização do cartão</h3>
+      <div class="bv-previa"><img id="bvPreview" alt="Pré-visualização do cartão de boas-vindas"><p class="nota" id="bvPreviewMsg">Gerando pré-visualização…</p></div>
+      <label>Título de boas-vindas</label><input data-campo="tituloCartao" type="text" maxlength="40" value="${esc(f.campos.tituloCartao || '')}" placeholder="${esc(BV_PADRAO.tituloCartao)}">
+      <label>Menção do membro (use @MEMBRO para o nome real de quem entrou)</label><input data-campo="textoMembro" type="text" maxlength="40" value="${esc(f.campos.textoMembro || '')}" placeholder="${esc(BV_PADRAO.textoMembro)}">
+      <label>Mensagem de recepção</label><textarea data-campo="textoCartao" maxlength="160" style="min-height:64px" placeholder="${esc(BV_PADRAO.textoCartao)}">${esc(f.campos.textoCartao || '')}</textarea>
+      <label>Data e horário (deixe vazio para usar a data real da entrada)</label><input data-campo="dataTexto" type="text" maxlength="40" value="${esc(f.campos.dataTexto || '')}" placeholder="Automático">
+      <label>Imagem superior (PNG ou JPG até 2 MB)</label>
+      <input id="fotoArquivo" type="file" accept="image/png,image/jpeg" style="color:#fff">
+      <div class="bv-linha"><button type="button" data-bv-acao="remover-foto">Usar imagem padrão</button></div>
+      ${f.campos.fotoArquivo ? '<p class="nota">Já existe uma imagem salva. Escolha outra para trocar.</p>' : ''}
+      <label>Efeitos visuais (brilho, partículas e ornamentos)</label><select data-campo="efeitos">${simNao(f.campos.efeitos !== false)}</select>
+      <label style="margin-top:16px">Cores — cada item é independente</label>
+      ${BV_CORES_ROTULOS.map(([k, rot]) => {
+        const val = /^#[0-9a-fA-F]{6}$/.test(f.campos[k] || '') ? f.campos[k] : (k === 'corBordas' && /^#[0-9a-fA-F]{6}$/.test(f.campos.corMoldura || '') ? f.campos.corMoldura : BV_PADRAO[k]);
+        return `<div class="bv-cor"><span>${esc(rot)}</span><input type="color" data-campo="${k}" value="${esc(val)}"><input type="text" data-bv-hex="${k}" value="${esc(val)}" maxlength="7" spellcheck="false" autocapitalize="off"><button type="button" data-bv-restaurar="${k}">Padrão</button></div>`;
+      }).join('')}
+      <p class="nota">O nome TENCHIKHO no rodapé é fixo: sempre branco e não pode ser alterado.</p>
+      <div class="bv-linha"><button type="button" data-bv-acao="restaurar-tudo">Restaurar padrão do cartão</button></div>
+    </div>`);
     campos.push(`<label>Canal do anúncio de entrada (outro canal, opcional)</label><select data-campo="canalAnuncioId">${opcoesCanais(f.campos.canalAnuncioId)}</select>`);
     campos.push(`<label>Texto do anúncio ({membro} vira a menção)</label><input data-campo="textoAnuncio" type="text" maxlength="500" value="${esc(f.campos.textoAnuncio || '')}" placeholder="Boas-vindas ao NVB, seja bem-vindo(a), {membro}!">`);
     campos.push(`<label>Cargo automático ao entrar</label><select data-campo="cargoId">${opcoesCargos(f.campos.cargoId)}</select>`);
@@ -1118,6 +1245,7 @@ async function abrirConfiguracao(chave) {
     }
     if (chave === 'aniversario') carregarAniversarios();
     if (chave === 'autocargo') acCarregar();
+    if (chave === 'boasvindas') bvIniciar();
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1316,6 +1444,9 @@ $('listaFuncoes').addEventListener('click', async e => {
 });
 
 $('configVoltar').addEventListener('click', voltarFuncoes);
+$('configCampos').addEventListener('input', bvAoMudar);
+$('configCampos').addEventListener('change', bvAoMudar);
+$('configCampos').addEventListener('click', bvAoClicar);
 
 $('configTeste').addEventListener('click', async () => {
   const btn = $('configTeste');
@@ -1342,6 +1473,7 @@ $('configSalvar').addEventListener('click', async () => {
   const campos = lerCamposDe($('configCampos'));
   try {
     campos.fotoDados = await lerFotoSelecionada();
+    if (f.chave === 'boasvindas') bvExtras(campos);
     await gravarFuncao(f.chave, f.ativa, campos);
     renderFuncoes();
     voltarFuncoes();
