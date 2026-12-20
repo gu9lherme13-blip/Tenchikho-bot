@@ -5,7 +5,6 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test:news": "node news/tests/e2e.js"
   },
   "engines": {
     "node": ">=20"
