@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartão de boas-vindas · TENCHIKHO</title>
+<link rel="icon" href="/favicon.png">
+<style>
+  :root { --roxo:#a855f7; --roxo2:#c084fc; --linha:rgba(168,85,247,.45); --muted:#a89bc4; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:#fff; font-family:"Manrope","Segoe UI",system-ui,sans-serif; line-height:1.5; }
+  main { max-width:760px; margin:0 auto; padding:18px 16px 120px; }
+  a { color:var(--roxo2); }
+  .topo { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+  .voltar { border:1px solid var(--linha); border-radius:999px; padding:9px 16px; color:#fff; text-decoration:none; font-weight:700; font-size:14px; }
+  h1 { font-size:22px; margin:0; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 14px; }
+  .caixa { border:1px solid var(--linha); border-radius:18px; padding:14px; margin:14px 0; background:#000; box-shadow:0 0 28px rgba(168,85,247,.18); }
+  .caixa h2 { font-size:16px; margin:0 0 10px; color:#e9d5ff; }
+  .previa { position:sticky; top:8px; z-index:5; text-align:center; background:#000; }
+  .previa img { display:block; margin:0 auto; max-width:100%; max-height:46vh; width:auto; height:auto; border-radius:12px; background:#000; }
+  .nota { color:var(--muted); font-size:13px; margin:8px 0 0; }
+  .aviso { border:1px solid #f59e0b; color:#fde68a; border-radius:14px; padding:12px 14px; font-size:14px; margin:12px 0; }
+  .erro { color:#fca5a5; }
+  label { display:block; margin:14px 0 6px; font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  input[type=text], select, textarea { width:100%; padding:12px 14px; border-radius:12px; border:1px solid var(--linha); background:#000; color:#fff; font:inherit; }
+  textarea { min-height:70px; resize:vertical; }
+  input:focus, select:focus, textarea:focus { outline:none; border-color:var(--roxo); }
+  .cor { display:grid; grid-template-columns:1fr 54px 104px auto; gap:8px; align-items:center; margin:8px 0; }
+  .cor span { font-weight:700; font-size:14px; }
+  .cor input[type=color] { width:54px; height:44px; padding:3px; border:1px solid var(--linha); border-radius:10px; background:#000; }
+  .cor input[type=text] { padding:10px 8px; font-family:ui-monospace,monospace; text-transform:lowercase; }
+  button { font:inherit; cursor:pointer; color:#fff; }
+  .pequeno { padding:10px 14px; border-radius:12px; border:1px solid var(--linha); background:transparent; }
+  .principal { border:0; border-radius:999px; padding:14px 26px; font-weight:800; background:linear-gradient(135deg,#7c3aed,#a855f7); box-shadow:0 0 24px rgba(168,85,247,.55); }
+  .principal:disabled { opacity:.6; }
+  .barra { position:fixed; left:0; right:0; bottom:0; padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px)); background:linear-gradient(transparent,#000 35%); display:flex; gap:12px; align-items:center; justify-content:center; flex-wrap:wrap; }
+  #msg { font-size:14px; color:#e9d5ff; min-height:20px; }
+  @media (max-width:520px) { .cor { grid-template-columns:1fr 54px 96px; } .cor button { grid-column:1 / -1; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="topo"><a class="voltar" href="/">← Voltar ao site</a></div>
+  <h1>Cartão de boas-vindas</h1>
+  <p class="sub" id="servidor">Carregando…</p>
+  <div id="conteudo" hidden></div>
+  <div id="bloqueio" class="aviso" hidden></div>
+</main>
+<div class="barra" id="barra" hidden>
+  <span id="msg" aria-live="polite"></span>
+  <button class="principal" id="salvar" type="button">Salvar cartão</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  // Manter igual ao BV_PADRAO do bot.js.
+  var PADRAO = {
+    corBordas: '#8b3dff', corEfeitos: '#b57bff', corIcones: '#9b6bff', corTitulo: '#a98bff',
+    corMembro: '#c26bff', corMensagem: '#cdb4ff', corData: '#d9b8ff', corFundo: '#000000',
+    tituloCartao: 'SEJA BEM-VINDO', textoMembro: '@MEMBRO',
+    textoCartao: 'A NOSSA LINHAGEM NVB AGRADECE MUITO TER ENTRADO.'
+  };
+  var CORES = [
+    ['corBordas', 'Bordas e molduras'], ['corEfeitos', 'Efeitos e iluminação'], ['corIcones', 'Ícones'],
+    ['corTitulo', 'Título de boas-vindas'], ['corMembro', 'Nome do membro'], ['corMensagem', 'Mensagem'],
+    ['corData', 'Data e horário'], ['corFundo', 'Fundo']
+  ];
+  var TEXTOS = ['tituloCartao', 'textoMembro', 'textoCartao', 'dataTexto'];
+  var $ = function (id) { return document.getElementById(id); };
+  var guildId = null, fotoDados = '', removerFoto = false, timer = null, seq = 0;
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function corOk(v) { return /^#[0-9a-fA-F]{6}$/.test(v || ''); }
+
+  async function api(caminho, opcoes) {
+    var r = await fetch(caminho, Object.assign({ credentials: 'same-origin', headers: { 'content-type': 'application/json', Accept: 'application/json' } }, opcoes || {}));
+    var d = await r.json().catch(function () { return null; });
+    if (!r.ok || (d && d.error)) throw new Error((d && d.error) || 'Algo deu errado. Tente novamente.');
+    return d;
+  }
+
+  function bloquear(texto, link) {
+    $('servidor').textContent = '';
+    $('bloqueio').hidden = false;
+    $('bloqueio').innerHTML = esc(texto) + (link ? ' <a href="/">Ir para o site</a>' : '');
+  }
+
+  function montar(dados) {
+    var c = dados.campos || {};
+    var h = '';
+    if (!dados.ativa) h += '<div class="aviso">A mensagem de boas-vindas está desligada ou sem canal. Ative e escolha o canal em <a href="/">Funções → Boas-vindas</a> para o cartão ser enviado.</div>';
+    h += '<div class="caixa previa"><img id="previa" alt="Pré-visualização do cartão de boas-vindas"><p class="nota" id="previaMsg">Gerando pré-visualização…</p></div>';
+    h += '<div class="caixa"><h2>Textos</h2>';
+    h += '<label for="tituloCartao">Título de boas-vindas</label><input type="text" id="tituloCartao" data-k="tituloCartao" maxlength="40" value="' + esc(c.tituloCartao || '') + '" placeholder="' + esc(PADRAO.tituloCartao) + '">';
+    h += '<label for="textoMembro">Menção do membro (use @MEMBRO para o nome de quem entrou)</label><input type="text" id="textoMembro" data-k="textoMembro" maxlength="40" value="' + esc(c.textoMembro || '') + '" placeholder="' + esc(PADRAO.textoMembro) + '">';
+    h += '<label for="textoCartao">Mensagem de recepção</label><textarea id="textoCartao" data-k="textoCartao" maxlength="160" placeholder="' + esc(PADRAO.textoCartao) + '">' + esc(c.textoCartao || '') + '</textarea>';
+    h += '<label for="dataTexto">Data e horário (vazio = data real da entrada)</label><input type="text" id="dataTexto" data-k="dataTexto" maxlength="40" value="' + esc(c.dataTexto || '') + '" placeholder="Automático">';
+    h += '</div>';
+    h += '<div class="caixa"><h2>Imagem e efeitos</h2>';
+    h += '<label for="foto">Imagem superior (PNG ou JPG até 2 MB)</label><input type="file" id="foto" accept="image/png,image/jpeg">';
+    h += '<p class="nota">' + (dados.temFoto ? 'Já existe uma imagem salva. Escolha outra para trocar.' : 'Sem imagem: o cartão usa o fundo padrão com efeitos.') + '</p>';
+    h += '<p><button type="button" class="pequeno" id="removerFoto">Usar imagem padrão</button></p>';
+    h += '<label for="efeitos">Efeitos visuais (brilho, partículas e ornamentos)</label><select id="efeitos" data-k="efeitos"><option value="sim"' + (c.efeitos === false ? '' : ' selected') + '>Ligados</option><option value="nao"' + (c.efeitos === false ? ' selected' : '') + '>Desligados</option></select>';
+    h += '</div>';
+    h += '<div class="caixa"><h2>Cores</h2><p class="nota" style="margin:0 0 6px">Cada item é independente: mudar um não altera os outros.</p>';
+    CORES.forEach(function (p) {
+      var k = p[0];
+      var v = corOk(c[k]) ? c[k] : (k === 'corBordas' && corOk(c.corMoldura) ? c.corMoldura : PADRAO[k]);
+      h += '<div class="cor"><span>' + esc(p[1]) + '</span><input type="color" data-k="' + k + '" value="' + esc(v) + '" aria-label="' + esc(p[1]) + '"><input type="text" data-hex="' + k + '" value="' + esc(v) + '" maxlength="7" spellcheck="false" autocapitalize="off" aria-label="Código HEX de ' + esc(p[1]) + '"><button type="button" class="pequeno" data-padrao="' + k + '">Padrão</button></div>';
+    });
+    h += '<p class="nota">O nome TENCHIKHO no rodapé é fixo: sempre branco e não pode ser alterado.</p>';
+    h += '<p><button type="button" class="pequeno" id="restaurar">Restaurar padrão do cartão</button></p>';
+    h += '</div>';
+    $('conteudo').innerHTML = h;
+    $('conteudo').hidden = false;
+    $('barra').hidden = false;
+    ligar();
+    atualizarPrevia();
+  }
+
+  function ler() {
+    var campos = {};
+    document.querySelectorAll('[data-k]').forEach(function (el) { campos[el.dataset.k] = el.value; });
+    if (fotoDados) campos.fotoDados = fotoDados;
+    if (removerFoto) campos.removerFoto = 'sim';
+    return campos;
+  }
+
+  function atualizarPrevia() {
+    clearTimeout(timer);
+    timer = setTimeout(async function () {
+      var img = $('previa'), aviso = $('previaMsg');
+      if (!img) return;
+      var minha = ++seq;
+      aviso.textContent = 'Atualizando…';
+      try {
+        var r = await api('/api/guilds/' + guildId + '/cartao/preview', { method: 'POST', body: JSON.stringify({ campos: ler() }) });
+        if (minha !== seq) return;
+        img.src = r.imagem;
+        aviso.textContent = 'Pré-visualização em tempo real. Use Salvar para aplicar.';
+      } catch (e) {
+        if (minha === seq) { aviso.textContent = e.message; aviso.className = 'nota erro'; }
+      }
+    }, 350);
+  }
+
+  function definirCor(k, v) {
+    var a = document.querySelector('[data-k="' + k + '"]');
+    var b = document.querySelector('[data-hex="' + k + '"]');
+    if (a) a.value = v;
+    if (b) b.value = v;
+  }
+
+  function ligar() {
+    var raiz = $('conteudo');
+    raiz.addEventListener('input', function (e) {
+      var el = e.target;
+      if (el.dataset.hex) {
+        var v = el.value.trim(); if (v.charAt(0) !== '#') v = '#' + v;
+        if (!corOk(v)) return;
+        definirCor(el.dataset.hex, v.toLowerCase());
+      } else if (el.type === 'color') {
+        definirCor(el.dataset.k, el.value);
+      } else if (el.id === 'foto') {
+        return;
+      }
+      atualizarPrevia();
+    });
+    raiz.addEventListener('change', function (e) {
+      var el = e.target;
+      if (el.id === 'foto') {
+        var f = el.files && el.files[0];
+        if (!f) return;
+        if (!/^image\/(png|jpeg)$/.test(f.type)) { $('msg').textContent = 'Use uma imagem PNG ou JPG.'; el.value = ''; return; }
+        if (f.size > 2 * 1024 * 1024) { $('msg').textContent = 'A imagem passa de 2 MB.'; el.value = ''; return; }
+        var leitor = new FileReader();
+        leitor.onload = function () { fotoDados = String(leitor.result); removerFoto = false; atualizarPrevia(); };
+        leitor.readAsDataURL(f);
+        return;
+      }
+      if (el.dataset.k === 'efeitos') atualizarPrevia();
+    });
+    raiz.addEventListener('click', function (e) {
+      var pad = e.target.closest('[data-padrao]');
+      if (pad) { definirCor(pad.dataset.padrao, PADRAO[pad.dataset.padrao]); return atualizarPrevia(); }
+      if (e.target.id === 'removerFoto') {
+        $('foto').value = ''; fotoDados = ''; removerFoto = true;
+        $('msg').textContent = 'A imagem padrão será usada. Clique em Salvar para aplicar.';
+        return atualizarPrevia();
+      }
+      if (e.target.id === 'restaurar') {
+        CORES.forEach(function (p) { definirCor(p[0], PADRAO[p[0]]); });
+        TEXTOS.forEach(function (k) { var el = document.querySelector('[data-k="' + k + '"]'); if (el) el.value = ''; });
+        document.querySelector('[data-k="efeitos"]').value = 'sim';
+        $('foto').value = ''; fotoDados = ''; removerFoto = true;
+        $('msg').textContent = 'Padrão restaurado. Clique em Salvar para aplicar.';
+        atualizarPrevia();
+      }
+    });
+    $('salvar').addEventListener('click', async function () {
+      var botao = $('salvar');
+      botao.disabled = true; $('msg').textContent = 'Salvando…';
+      try {
+        await api('/api/guilds/' + guildId + '/cartao', { method: 'PUT', body: JSON.stringify({ campos: ler() }) });
+        fotoDados = ''; removerFoto = false;
+        $('msg').textContent = 'Cartão salvo. Os próximos membros já recebem esse visual.';
+      } catch (e) { $('msg').textContent = e.message; }
+      botao.disabled = false;
+    });
+  }
+
+  (async function () {
+    try {
+      var me = await api('/api/me');
+      if (!me.authenticated) return bloquear('Conecte sua conta Discord no site para personalizar o cartão.', true);
+      guildId = me.selectedGuildId;
+      if (!guildId) return bloquear('Escolha um servidor em "Servidores" antes de personalizar o cartão.', true);
+      var g = (me.guilds || []).find(function (x) { return x.id === guildId; });
+      $('servidor').textContent = 'Servidor: ' + (g ? g.name : guildId) + '. Cada servidor tem o seu próprio cartão.';
+      montar(await api('/api/guilds/' + guildId + '/cartao'));
+    } catch (e) {
+      bloquear(e.message, true);
+    }
+  })();
+})();
+</script>
+</body>
+</html>
